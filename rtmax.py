@@ -929,7 +929,6 @@ class RtmaxApp(tk.Tk):
         self.current_rows_to_type = []
         self.all_batches = []
         self.run_mode = "single"
-        self.include_bl_var = tk.BooleanVar(value=True)
 
         self.is_armed = False
         self.is_typing = False
@@ -1240,24 +1239,10 @@ class RtmaxApp(tk.Tk):
             fg=C_PRIMARY,
             bg=C_PRIMARY_SOFT,
             padx=10,
-            pady=8,
+            pady=10,
             anchor="w",
         )
-        self.all_summary_box.pack(fill=tk.X, pady=(0, 6))
-
-        self.bl_check = tk.Checkbutton(
-            self.all_panel,
-            text="Include BL (Offset Sweeper)",
-            variable=self.include_bl_var,
-            command=self._on_include_bl_toggled,
-            font=("Segoe UI", 8),
-            fg=C_INK,
-            bg=C_CARD,
-            activebackground=C_CARD,
-            selectcolor=C_CARD,
-            cursor="hand2",
-        )
-        self.bl_check.pack(anchor="w")
+        self.all_summary_box.pack(fill=tk.X, pady=(0, 8))
 
         self.seller_info_lbl = tk.Label(
             t2,
@@ -1623,10 +1608,6 @@ class RtmaxApp(tk.Tk):
                 self._refresh_queue_tree([])
                 self._set_progress(0, 0, active=False)
 
-    def _on_include_bl_toggled(self):
-        if self.run_mode == "all" and self.current_workbook_path:
-            self._start_all_batches_scan()
-
     def _start_load_thread(self, excel_path):
         threading.Thread(
             target=self._load_workbook_sellers, args=(excel_path,), daemon=True
@@ -1687,26 +1668,23 @@ class RtmaxApp(tk.Tk):
     def _start_all_batches_scan(self):
         if not self.current_workbook_path or not self.sellers_list:
             return
-        include_bl = bool(self.include_bl_var.get())
         sellers = list(self.sellers_list)
         path = self.current_workbook_path
         self.seller_info_lbl.config(text="Scanning all seller sheets...", fg=C_PRIMARY)
         self._set_ticker("Scanning all codes in workbook...")
         threading.Thread(
             target=self._scan_all_batches_worker,
-            args=(path, sellers, include_bl),
+            args=(path, sellers),
             daemon=True,
         ).start()
 
-    def _scan_all_batches_worker(self, excel_path, sellers, include_bl):
+    def _scan_all_batches_worker(self, excel_path, sellers):
         batches = []
         skipped = []
         wb = None
         try:
             wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
             for code in sellers:
-                if not include_bl and code.strip().upper() == "BL":
-                    continue
                 if code not in wb.sheetnames:
                     continue
                 rows = extract_member_rows(wb[code])
@@ -1947,19 +1925,21 @@ class RtmaxApp(tk.Tk):
                 clsctx=comtypes.CLSCTX_INPROC_SERVER,
             )
 
-            def get_focused():
+            def get_focused_raw_id():
                 el = None
                 try:
                     el = iuia.GetFocusedElement()
                     if el is not None:
-                        auto_id = el.CurrentAutomationId
-                        return AUTO_ID_TO_BOX.get(auto_id, "UNKNOWN")
+                        return el.CurrentAutomationId or ""
                 except Exception:
                     pass
                 finally:
                     if el is not None:
                         del el
-                return "UNKNOWN"
+                return ""
+
+            def get_focused():
+                return AUTO_ID_TO_BOX.get(get_focused_raw_id(), "UNKNOWN")
 
             def wait_box(target_name, timeout=2.5):
                 start = time.time()
@@ -1984,30 +1964,24 @@ class RtmaxApp(tk.Tk):
                 # -> D.Date -> Enter -> From Date -> Enter -> Memo No -> 3x Enter -> Item
                 self._set_ticker(f"Switching to code '{code}'...")
                 send_vk(VK_RETURN)
-                if not sleep_checked(0.25):
+                if not sleep_checked(0.35):
                     return False
 
                 write_text(code, delay=0.03)
-                if not sleep_checked(0.15):
+                if not sleep_checked(0.2):
                     return False
                 send_vk(VK_RETURN)
-
-                if not wait_box("DATE", timeout=4.0):
-                    self._log(
-                        f"Code '{code}': timed out waiting for D.Date (DrawDate).",
-                        "ERROR",
-                    )
-                    self.emergency_stop_requested = True
+                if not sleep_checked(0.55):
                     return False
 
                 # D.Date -> Enter -> From Date
                 send_vk(VK_RETURN)
-                if not sleep_checked(0.22):
+                if not sleep_checked(0.28):
                     return False
 
                 # From Date -> Enter -> Memo No
                 send_vk(VK_RETURN)
-                if not sleep_checked(0.22):
+                if not sleep_checked(0.28):
                     return False
 
                 # Memo No -> 3x Enter -> Item
@@ -2015,12 +1989,13 @@ class RtmaxApp(tk.Tk):
                     if self.emergency_stop_requested or is_vk_pressed(VK_ESCAPE):
                         return False
                     send_vk(VK_RETURN)
-                    if not sleep_checked(0.18):
+                    if not sleep_checked(0.22):
                         return False
 
                 if not wait_box("ITEM", timeout=4.0):
+                    raw_id = get_focused_raw_id()
                     self._log(
-                        f"Code '{code}': timed out waiting for Item (LotDrawSno).",
+                        f"Code '{code}': timed out waiting for Item (focused_id={raw_id!r}).",
                         "ERROR",
                     )
                     self.emergency_stop_requested = True

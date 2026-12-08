@@ -6,7 +6,7 @@ Lightweight Windows distribution auto-typer designed for low-RAM (1 GB) Windows 
 - **Excel Streaming:** Reads `.xlsx` distribution workbooks via `openpyxl` (`read_only=True`) and closes immediately to keep memory usage low.
 - **Single & All Codes Modes:**
   - **Single:** Select one seller from the searchable dropdown (with `▲`/`▼` scroll buttons) and type its rows.
-  - **All Codes:** Automatically switches through every non-empty code in RTLOT (`Date` → `Enter` → `Stockist Code` + `Enter` → `D.Date` → `Enter` → `From Date` → `Enter` → `Memo No` → 3× `Enter` → `Item`), types all rows, saves with `F10` → `Enter`, and continues to the next code (with an optional **Include BL** toggle).
+  - **All Codes:** Automatically switches through every non-empty code in RTLOT (`Date` → `Enter` → `Stockist Code` + `Enter` → `D.Date` → `Enter` → `From Date` → `Enter` → `Memo No` → 3× `Enter` → `Item`), types all rows, saves with `F10` → `Enter`, and continues to the next code.
 - **Tabbed UI:** `Dashboard`, `Queue Preview`, and `Activity Log` with fluid progress bar and status indicator.
 - **Low-Overhead Automation:** Uses hookless Win32 `SendInput` / `GetAsyncKeyState` and direct MTA `comtypes` UI Automation (`GetFocusedElement`).
 
