@@ -169,6 +169,7 @@ def write_text(text, delay=0.03):
 
 
 AUTO_ID_TO_BOX = {
+    "DrawDate": "DATE",
     "LotDrawSno": "ITEM",
     "FromNo": "FROM",
     "ToNo": "TO",
@@ -926,6 +927,9 @@ class RtmaxApp(tk.Tk):
         self.current_workbook_path = None
         self.sellers_list = []
         self.current_rows_to_type = []
+        self.all_batches = []
+        self.run_mode = "single"
+        self.include_bl_var = tk.BooleanVar(value=True)
 
         self.is_armed = False
         self.is_typing = False
@@ -1150,7 +1154,7 @@ class RtmaxApp(tk.Tk):
         )
         self.btn_add_file.pack(fill=tk.X)
 
-        # Tile 2: Seller Selector
+        # Tile 2: Seller Selector (Single or All Codes)
         t2 = tk.Frame(
             top_strip,
             bg=C_CARD,
@@ -1171,21 +1175,89 @@ class RtmaxApp(tk.Tk):
             bg=C_CARD,
         ).pack(side=tk.LEFT)
 
+        mode_box = tk.Frame(
+            t2_head,
+            bg=C_SUBTLE,
+            highlightbackground=C_BORDER_SOFT,
+            highlightthickness=1,
+            padx=2,
+            pady=2,
+        )
+        mode_box.pack(side=tk.RIGHT)
+
+        self._mode_single_btn = tk.Label(
+            mode_box,
+            text="Single",
+            font=("Segoe UI", 7, "bold"),
+            fg="#FFFFFF",
+            bg=C_PRIMARY,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._mode_single_btn.pack(side=tk.LEFT)
+        self._mode_single_btn.bind("<Button-1>", lambda _e: self._set_run_mode("single"))
+
+        self._mode_all_btn = tk.Label(
+            mode_box,
+            text="All Codes",
+            font=("Segoe UI", 7, "bold"),
+            fg=C_MUTED,
+            bg=C_SUBTLE,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._mode_all_btn.pack(side=tk.LEFT)
+        self._mode_all_btn.bind("<Button-1>", lambda _e: self._set_run_mode("all"))
+
         self.seller_count_pill = tk.Label(
             t2_head,
-            text="0 sellers",
+            text="0",
             font=("Segoe UI", 7, "bold"),
             fg=C_MUTED,
             bg=C_SUBTLE,
             padx=6,
             pady=1,
         )
-        self.seller_count_pill.pack(side=tk.RIGHT)
+        self.seller_count_pill.pack(side=tk.RIGHT, padx=(0, 6))
 
+        self.seller_body = tk.Frame(t2, bg=C_CARD)
+        self.seller_body.pack(fill=tk.X)
+
+        self.single_panel = tk.Frame(self.seller_body, bg=C_CARD)
         self.seller_dropdown = ModernSellerDropdown(
-            t2, on_select=self._on_seller_selected
+            self.single_panel, on_select=self._on_seller_selected
         )
-        self.seller_dropdown.pack(fill=tk.X, pady=(0, 10))
+        self.seller_dropdown.pack(fill=tk.X, pady=(0, 8))
+        self.single_panel.pack(fill=tk.X)
+
+        self.all_panel = tk.Frame(self.seller_body, bg=C_CARD)
+        self.all_summary_box = tk.Label(
+            self.all_panel,
+            text="All Codes Mode • Auto-switches each code",
+            font=("Segoe UI", 9, "bold"),
+            fg=C_PRIMARY,
+            bg=C_PRIMARY_SOFT,
+            padx=10,
+            pady=8,
+            anchor="w",
+        )
+        self.all_summary_box.pack(fill=tk.X, pady=(0, 6))
+
+        self.bl_check = tk.Checkbutton(
+            self.all_panel,
+            text="Include BL (Offset Sweeper)",
+            variable=self.include_bl_var,
+            command=self._on_include_bl_toggled,
+            font=("Segoe UI", 8),
+            fg=C_INK,
+            bg=C_CARD,
+            activebackground=C_CARD,
+            selectcolor=C_CARD,
+            cursor="hand2",
+        )
+        self.bl_check.pack(anchor="w")
 
         self.seller_info_lbl = tk.Label(
             t2,
@@ -1195,7 +1267,7 @@ class RtmaxApp(tk.Tk):
             bg=C_CARD,
             anchor="w",
         )
-        self.seller_info_lbl.pack(fill=tk.X)
+        self.seller_info_lbl.pack(fill=tk.X, pady=(4, 0))
 
         # Center Hero Card: Live Progress + Steps + Action Buttons
         hero = tk.Frame(
@@ -1260,6 +1332,7 @@ class RtmaxApp(tk.Tk):
         steps_row.columnconfigure(1, weight=1)
         steps_row.columnconfigure(2, weight=1)
 
+        self._step_labels = []
         for idx, (num, txt) in enumerate(
             [
                 ("1", "Click Item box in RTLOT"),
@@ -1282,14 +1355,16 @@ class RtmaxApp(tk.Tk):
                 bg=C_PRIMARY_SOFT,
                 width=2,
             ).pack(side=tk.LEFT, padx=(0, 6))
-            tk.Label(
+            step_lbl = tk.Label(
                 chip,
                 text=txt,
                 font=("Segoe UI", 8),
                 fg=C_INK,
                 bg=C_SUBTLE,
                 anchor="w",
-            ).pack(side=tk.LEFT, fill=tk.X)
+            )
+            step_lbl.pack(side=tk.LEFT, fill=tk.X)
+            self._step_labels.append(step_lbl)
 
         # Bottom Action Row (Start + Stop Side-by-Side)
         btn_row = tk.Frame(hero, bg=C_CARD)
@@ -1350,16 +1425,17 @@ class RtmaxApp(tk.Tk):
 
         self.queue_tree = ttk.Treeview(
             tree_wrap,
-            columns=("idx", "type", "group", "from", "to"),
+            columns=("code", "idx", "type", "group", "from", "to"),
             show="headings",
             style="Rtmax.Treeview",
         )
         for col, title, w in (
+            ("code", "Code", 75),
             ("idx", "#", 45),
-            ("type", "Type", 90),
-            ("group", "Group", 90),
-            ("from", "From", 140),
-            ("to", "To", 140),
+            ("type", "Type", 80),
+            ("group", "Group", 80),
+            ("from", "From", 120),
+            ("to", "To", 120),
         ):
             self.queue_tree.heading(col, text=title)
             self.queue_tree.column(col, width=w, anchor="center")
@@ -1512,6 +1588,45 @@ class RtmaxApp(tk.Tk):
         if self.current_workbook_path and os.path.exists(self.current_workbook_path):
             self._start_load_thread(self.current_workbook_path)
 
+    def _set_run_mode(self, mode):
+        if self.is_typing or self.is_armed or mode == self.run_mode:
+            return
+        self.run_mode = mode
+        if mode == "single":
+            self._mode_single_btn.config(fg="#FFFFFF", bg=C_PRIMARY)
+            self._mode_all_btn.config(fg=C_MUTED, bg=C_SUBTLE)
+            self.all_panel.pack_forget()
+            self.single_panel.pack(fill=tk.X)
+            self._step_labels[0].config(text="Click Item box in RTLOT")
+            self._step_labels[2].config(text="Auto-saves with F10")
+            if self.current_workbook_path and self.seller_dropdown.get():
+                self._on_seller_selected(self.seller_dropdown.get())
+            else:
+                self._refresh_queue_tree([])
+                self._set_progress(0, 0, active=False)
+        else:
+            self._mode_all_btn.config(fg="#FFFFFF", bg=C_PRIMARY)
+            self._mode_single_btn.config(fg=C_MUTED, bg=C_SUBTLE)
+            self.single_panel.pack_forget()
+            self.all_panel.pack(fill=tk.X)
+            self._step_labels[0].config(text="Click Date box in RTLOT")
+            self._step_labels[2].config(text="Changes & saves all codes")
+            if self.current_workbook_path:
+                self._start_all_batches_scan()
+            else:
+                self.all_summary_box.config(
+                    text="All Codes Mode • Choose an Excel file",
+                    fg=C_MUTED,
+                    bg=C_SUBTLE,
+                )
+                self.seller_info_lbl.config(text="Select a workbook first", fg=C_MUTED)
+                self._refresh_queue_tree([])
+                self._set_progress(0, 0, active=False)
+
+    def _on_include_bl_toggled(self):
+        if self.run_mode == "all" and self.current_workbook_path:
+            self._start_all_batches_scan()
+
     def _start_load_thread(self, excel_path):
         threading.Thread(
             target=self._load_workbook_sellers, args=(excel_path,), daemon=True
@@ -1547,36 +1662,128 @@ class RtmaxApp(tk.Tk):
         def _apply():
             self.current_workbook_path = excel_path
             self.sellers_list = sellers
+            self.all_batches = []
             self.file_name_lbl.config(text=fname, fg=C_INK)
             self.file_path_lbl.config(text=os.path.dirname(excel_path), fg=C_MUTED)
             self.seller_count_pill.config(
-                text=f"{len(sellers)} sellers", fg=C_PRIMARY, bg=C_PRIMARY_SOFT
+                text=f"{len(sellers)}", fg=C_PRIMARY, bg=C_PRIMARY_SOFT
             )
             self.seller_dropdown.set_items(sellers, select_first=True)
-            if sellers:
-                self._on_seller_selected(self.seller_dropdown.get())
-            else:
+            if not sellers:
                 self.current_rows_to_type = []
                 self.seller_info_lbl.config(text="No valid seller sheets.", fg=C_AMBER)
-                self._refresh_queue_tree("", [])
+                self._refresh_queue_tree([])
                 self._set_progress(0, 0, active=False)
+                return
+
+            if self.run_mode == "all":
+                self._start_all_batches_scan()
+            else:
+                self._on_seller_selected(self.seller_dropdown.get())
 
         self._enqueue_ui(_apply)
         self._log(f"Loaded '{fname}': {len(sellers)} sellers ready.", "SUCCESS")
 
-    def _refresh_queue_tree(self, seller_name, rows):
+    def _start_all_batches_scan(self):
+        if not self.current_workbook_path or not self.sellers_list:
+            return
+        include_bl = bool(self.include_bl_var.get())
+        sellers = list(self.sellers_list)
+        path = self.current_workbook_path
+        self.seller_info_lbl.config(text="Scanning all seller sheets...", fg=C_PRIMARY)
+        self._set_ticker("Scanning all codes in workbook...")
+        threading.Thread(
+            target=self._scan_all_batches_worker,
+            args=(path, sellers, include_bl),
+            daemon=True,
+        ).start()
+
+    def _scan_all_batches_worker(self, excel_path, sellers, include_bl):
+        batches = []
+        skipped = []
+        wb = None
+        try:
+            wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+            for code in sellers:
+                if not include_bl and code.strip().upper() == "BL":
+                    continue
+                if code not in wb.sheetnames:
+                    continue
+                rows = extract_member_rows(wb[code])
+                if rows:
+                    batches.append((code, rows))
+                else:
+                    skipped.append(code)
+        except Exception as e:
+            self._log(f"Error scanning all codes: {e}", "ERROR")
+            self._set_ticker(f"Error scanning all codes: {e}", is_error=True)
+            return
+        finally:
+            if wb is not None:
+                try:
+                    wb.close()
+                except Exception:
+                    pass
+            gc.collect()
+
+        total_rows = sum(len(r) for _, r in batches)
+
+        def _apply():
+            if self.current_workbook_path != excel_path:
+                return
+            self.all_batches = batches
+            if self.run_mode != "all":
+                return
+            self._set_progress(0, total_rows, active=False)
+            self._refresh_queue_tree(batches)
+            if not batches:
+                self.all_summary_box.config(
+                    text="No valid rows in any code", fg=C_AMBER, bg=C_AMBER_SOFT
+                )
+                self.seller_info_lbl.config(text="0 codes with rows", fg=C_AMBER)
+                self._set_ticker("No valid ticket rows found in any seller sheet.")
+            else:
+                self.all_summary_box.config(
+                    text=f"{len(batches)} Codes • {total_rows} Total Rows",
+                    fg=C_PRIMARY,
+                    bg=C_PRIMARY_SOFT,
+                )
+                skip_txt = f" ({len(skipped)} empty skipped)" if skipped else ""
+                self.seller_info_lbl.config(
+                    text=f"Ready for auto-batch{skip_txt}", fg=C_GREEN
+                )
+                self._set_ticker(
+                    f"All Codes Ready: {len(batches)} codes ({total_rows} rows) • Click Date in RTLOT & Start."
+                )
+
+        self._enqueue_ui(_apply)
+        self._log(
+            f"All Codes scan complete: {len(batches)} codes, {total_rows} total rows.",
+            "INFO",
+        )
+
+    def _refresh_queue_tree(self, batches):
         for item in self.queue_tree.get_children():
             self.queue_tree.delete(item)
-        if not seller_name:
-            self.queue_title_lbl.config(text="Queued Rows (No seller selected)")
+        if not batches:
+            self.queue_title_lbl.config(text="Queued Rows (Empty)")
             return
-        self.queue_title_lbl.config(text=f"Queued Rows for {seller_name} ({len(rows)})")
-        for idx, r in enumerate(rows, 1):
-            self.queue_tree.insert(
-                "",
-                tk.END,
-                values=(idx, r["type"], r["group"] or "-", r["from"], r["to"]),
+        total_rows = sum(len(r) for _, r in batches)
+        if len(batches) == 1:
+            self.queue_title_lbl.config(
+                text=f"Queued Rows for {batches[0][0]} ({total_rows})"
             )
+        else:
+            self.queue_title_lbl.config(
+                text=f"All Codes Queue: {len(batches)} codes ({total_rows} rows)"
+            )
+        for code, rows in batches:
+            for idx, r in enumerate(rows, 1):
+                self.queue_tree.insert(
+                    "",
+                    tk.END,
+                    values=(code, idx, r["type"], r["group"] or "-", r["from"], r["to"]),
+                )
 
     def _on_seller_selected(self, target):
         target = (target or "").strip()
@@ -1603,8 +1810,11 @@ class RtmaxApp(tk.Tk):
             gc.collect()
 
         self.current_rows_to_type = rows
+        if self.run_mode != "single":
+            return
+
         self._set_progress(0, len(rows), active=False)
-        self._refresh_queue_tree(target, rows)
+        self._refresh_queue_tree([(target, rows)] if rows else [])
 
         if not rows:
             self.seller_info_lbl.config(
@@ -1625,19 +1835,35 @@ class RtmaxApp(tk.Tk):
     def _engage_button_pressed(self):
         if self.is_typing or self.is_armed:
             return
-        if not self.current_rows_to_type:
-            messagebox.showwarning(
-                "RTMAX", "Select an Excel file and seller with ticket rows first!"
-            )
-            return
 
-        target_seller = self.seller_dropdown.get().strip()
-        rows_snapshot = list(self.current_rows_to_type)
+        if self.run_mode == "all":
+            if not self.all_batches:
+                messagebox.showwarning(
+                    "RTMAX",
+                    "Select an Excel file with valid seller rows before starting All Codes!",
+                )
+                return
+            batches = [(code, list(rows)) for code, rows in self.all_batches]
+            total_rows = sum(len(r) for _, r in batches)
+            desc = f"ALL CODES ({len(batches)} codes, {total_rows} rows)"
+            arm_hint = "Focus Date box in RTLOT & press CTRL + SHIFT."
+        else:
+            if not self.current_rows_to_type:
+                messagebox.showwarning(
+                    "RTMAX", "Select an Excel file and seller with ticket rows first!"
+                )
+                return
+            target_seller = self.seller_dropdown.get().strip()
+            batches = [(target_seller, list(self.current_rows_to_type))]
+            total_rows = len(batches[0][1])
+            desc = f"'{target_seller}' ({total_rows} rows)"
+            arm_hint = f"Armed for {target_seller}! Focus Item box in RTLOT & press CTRL + SHIFT."
 
+        mode_snapshot = self.run_mode
         self.is_armed = True
         self.emergency_stop_requested = False
 
-        self._log(f"ARMED for '{target_seller}' ({len(rows_snapshot)} rows).", "WARNING")
+        self._log(f"ARMED for {desc}.", "WARNING")
         self.launch_btn.set_theme(
             bg=C_AMBER,
             hover_bg=C_AMBER_HI,
@@ -1646,14 +1872,12 @@ class RtmaxApp(tk.Tk):
             text="⏳  Armed — Press CTRL + SHIFT in RTLOT",
         )
         self._set_pill("ARMED", C_AMBER, C_AMBER_SOFT, pulse=True)
-        self._set_ticker(
-            f"Armed for {target_seller}! Focus Item box in RTLOT & press CTRL + SHIFT."
-        )
-        self._set_progress(0, len(rows_snapshot), active=False)
+        self._set_ticker(arm_hint)
+        self._set_progress(0, total_rows, active=False)
 
         threading.Thread(
             target=self._wait_and_execute_typing,
-            args=(target_seller, rows_snapshot),
+            args=(mode_snapshot, batches),
             daemon=True,
         ).start()
 
@@ -1664,7 +1888,8 @@ class RtmaxApp(tk.Tk):
             self._set_pill("STOPPED", C_RED, C_RED_SOFT, pulse=False)
             self._set_ticker("Halted by user.", is_error=True)
 
-    def _wait_and_execute_typing(self, target_seller, rows_snapshot):
+    def _wait_and_execute_typing(self, mode, batches):
+        total_rows = sum(len(r) for _, r in batches)
         try:
             while not self.emergency_stop_requested and not is_vk_pressed(VK_ESCAPE):
                 if is_vk_pressed(VK_CONTROL) and is_vk_pressed(VK_SHIFT):
@@ -1700,8 +1925,7 @@ class RtmaxApp(tk.Tk):
             )
         )
         self._set_pill("RUNNING", C_PRIMARY, C_PRIMARY_SOFT, pulse=True)
-        self._set_progress(0, len(rows_snapshot), active=True)
-        self._log(f"Started typing for '{target_seller}'...", "SUCCESS")
+        self._set_progress(0, total_rows, active=True)
 
         completed = False
         had_error = False
@@ -1747,91 +1971,197 @@ class RtmaxApp(tk.Tk):
                     time.sleep(0.04)
                 return False
 
-            total = len(rows_snapshot)
+            def sleep_checked(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    if self.emergency_stop_requested or is_vk_pressed(VK_ESCAPE):
+                        return False
+                    time.sleep(min(0.05, max(0.0, end - time.time())))
+                return True
 
-            for idx, row in enumerate(rows_snapshot, 1):
-                if is_vk_pressed(VK_ESCAPE) or self.emergency_stop_requested:
-                    self._log("Emergency stop triggered during execution!", "ERROR")
-                    break
+            def navigate_from_date_to_item(code):
+                # Flow: Date -> Enter -> Stockist Code (type code + Enter)
+                # -> D.Date -> Enter -> From Date -> Enter -> Memo No -> 3x Enter -> Item
+                self._set_ticker(f"Switching to code '{code}'...")
+                send_vk(VK_RETURN)
+                if not sleep_checked(0.25):
+                    return False
 
-                grp_display = f" [Grp: {row['group']}]" if row["group"] else ""
-                log_msg = (
-                    f"[{idx:>2}/{total}] {row['type']:<6} | "
-                    f"{row['from']} -> {row['to']}{grp_display}"
-                )
-                self._log(log_msg, "ROW")
-                self._set_ticker(
-                    f"Row {idx}/{total}: {row['type']}  {row['from']} -> {row['to']}{grp_display}"
-                )
+                write_text(code, delay=0.03)
+                if not sleep_checked(0.15):
+                    return False
+                send_vk(VK_RETURN)
 
-                if not wait_box("ITEM", timeout=2.5):
+                if not wait_box("DATE", timeout=4.0):
                     self._log(
-                        f"Row {idx}: LotDrawSno (Item) focus timeout (halted safely).",
+                        f"Code '{code}': timed out waiting for D.Date (DrawDate).",
                         "ERROR",
                     )
                     self.emergency_stop_requested = True
-                    break
+                    return False
 
-                write_text(row["type"], delay=0.03)
-                time.sleep(0.12)
+                # D.Date -> Enter -> From Date
+                send_vk(VK_RETURN)
+                if not sleep_checked(0.22):
+                    return False
 
-                if get_focused() in ("ITEM", "UNKNOWN"):
-                    send_vk(VK_TAB)
+                # From Date -> Enter -> Memo No
+                send_vk(VK_RETURN)
+                if not sleep_checked(0.22):
+                    return False
 
-                if not wait_box("FROM", timeout=2.5):
+                # Memo No -> 3x Enter -> Item
+                for _ in range(3):
+                    if self.emergency_stop_requested or is_vk_pressed(VK_ESCAPE):
+                        return False
+                    send_vk(VK_RETURN)
+                    if not sleep_checked(0.18):
+                        return False
+
+                if not wait_box("ITEM", timeout=4.0):
                     self._log(
-                        f"Row {idx}: FromNo focus timeout (halted safely).", "ERROR"
+                        f"Code '{code}': timed out waiting for Item (LotDrawSno).",
+                        "ERROR",
                     )
                     self.emergency_stop_requested = True
+                    return False
+
+                return True
+
+            done_rows = 0
+            num_codes = len(batches)
+
+            for batch_idx, (code, rows) in enumerate(batches, 1):
+                if is_vk_pressed(VK_ESCAPE) or self.emergency_stop_requested:
+                    self._log("Emergency stop triggered!", "ERROR")
                     break
 
-                write_text(row["from"], delay=0.03)
-                time.sleep(0.4)
+                self._log(
+                    f"=== Code [{batch_idx}/{num_codes}]: '{code}' ({len(rows)} rows) ===",
+                    "SUCCESS",
+                )
 
-                write_text(row["to"], delay=0.03)
-                time.sleep(0.35)
+                if mode == "all":
+                    if batch_idx == 1 and get_focused() == "ITEM":
+                        self._log(
+                            f"Item already focused for first code '{code}'.", "INFO"
+                        )
+                    else:
+                        if not navigate_from_date_to_item(code):
+                            break
 
-                focused = get_focused()
-                if focused == "GRP":
-                    self._log(
-                        f"   Group Box Triggered -> Typing Group: '{row['group']}'",
-                        "WARNING",
+                code_total = len(rows)
+                for idx, row in enumerate(rows, 1):
+                    if is_vk_pressed(VK_ESCAPE) or self.emergency_stop_requested:
+                        self._log("Emergency stop triggered during execution!", "ERROR")
+                        break
+
+                    grp_display = f" [Grp: {row['group']}]" if row["group"] else ""
+                    prefix = f"[{code} {idx}/{code_total}]" if num_codes > 1 else f"[{idx:>2}/{code_total}]"
+                    log_msg = (
+                        f"{prefix} {row['type']:<6} | "
+                        f"{row['from']} -> {row['to']}{grp_display}"
                     )
-                    write_text(row["group"], delay=0.03)
-                    time.sleep(0.25)
-                else:
-                    time.sleep(0.1)
+                    self._log(log_msg, "ROW")
+                    self._set_ticker(
+                        f"[{code} {idx}/{code_total}] {row['type']}  {row['from']} -> {row['to']}{grp_display}"
+                    )
 
-                time.sleep(0.12)
-                self._set_progress(idx, total, active=True)
+                    if not wait_box("ITEM", timeout=2.5):
+                        self._log(
+                            f"[{code}] Row {idx}: LotDrawSno (Item) focus timeout (halted safely).",
+                            "ERROR",
+                        )
+                        self.emergency_stop_requested = True
+                        break
 
-                if idx % 15 == 0:
+                    write_text(row["type"], delay=0.03)
+                    time.sleep(0.12)
+
+                    if get_focused() in ("ITEM", "UNKNOWN"):
+                        send_vk(VK_TAB)
+
+                    if not wait_box("FROM", timeout=2.5):
+                        self._log(
+                            f"[{code}] Row {idx}: FromNo focus timeout (halted safely).",
+                            "ERROR",
+                        )
+                        self.emergency_stop_requested = True
+                        break
+
+                    write_text(row["from"], delay=0.03)
+                    time.sleep(0.4)
+
+                    write_text(row["to"], delay=0.03)
+                    time.sleep(0.35)
+
+                    focused = get_focused()
+                    if focused == "GRP":
+                        self._log(
+                            f"   Group Box Triggered -> Typing Group: '{row['group']}'",
+                            "WARNING",
+                        )
+                        write_text(row["group"], delay=0.03)
+                        time.sleep(0.25)
+                    else:
+                        time.sleep(0.1)
+
+                    time.sleep(0.12)
+                    done_rows += 1
+                    self._set_progress(done_rows, total_rows, active=True)
+
+                    if done_rows % 15 == 0:
+                        gc.collect()
+
+                if is_vk_pressed(VK_ESCAPE) or self.emergency_stop_requested:
+                    break
+
+                self._log(f"'{code}' rows entered! Sending F10 Save...", "SUCCESS")
+                self._set_ticker(f"Saving '{code}' (F10 -> Enter)...")
+                if not sleep_checked(0.5):
+                    break
+                send_vk(VK_F10)
+                if not sleep_checked(1.5):
+                    break
+                send_vk(VK_RETURN)
+                self._log(f"'{code}' saved!", "SUCCESS")
+
+                if batch_idx < num_codes:
+                    self._set_ticker(f"Saved '{code}'. Waiting for Date box...")
+                    if not sleep_checked(1.3):
+                        break
+                    # Ensure RTLOT finished committing and left the entry grid
+                    wait_end = time.time() + 3.0
+                    while time.time() < wait_end:
+                        if self.emergency_stop_requested or is_vk_pressed(VK_ESCAPE):
+                            break
+                        if get_focused() not in ("ITEM", "FROM", "TO", "GRP", "DATE"):
+                            break
+                        time.sleep(0.08)
+                    if not sleep_checked(0.25):
+                        break
                     gc.collect()
 
             if not self.emergency_stop_requested and not is_vk_pressed(VK_ESCAPE):
-                self._log("All rows entered! Sending F10 Save command...", "SUCCESS")
-                self._set_ticker("Saving batch (F10 -> Enter)...")
-                time.sleep(0.5)
-                send_vk(VK_F10)
-                time.sleep(1.5)
-                send_vk(VK_RETURN)
-                self._log(f"{target_seller} completed & saved!", "SUCCESS")
                 completed = True
-                self._set_progress(total, total, active=False)
+                self._set_progress(total_rows, total_rows, active=False)
                 self._set_pill("DONE", C_GREEN, C_GREEN_SOFT, pulse=False)
-                self._set_ticker(f"Completed: '{target_seller}' ({total} rows) saved!")
-                self._enqueue_ui(
-                    lambda s=target_seller: messagebox.showinfo(
-                        "RTMAX - Success",
-                        f"Batch for '{s}' completed and saved!",
+                if num_codes == 1:
+                    only_code = batches[0][0]
+                    self._set_ticker(f"Completed: '{only_code}' ({total_rows} rows) saved!")
+                    msg = f"Batch for '{only_code}' completed and saved!"
+                else:
+                    self._set_ticker(
+                        f"Completed all {num_codes} codes ({total_rows} rows)!"
                     )
-                )
+                    msg = f"All {num_codes} codes ({total_rows} total rows) completed and saved!"
+                self._enqueue_ui(lambda m=msg: messagebox.showinfo("RTMAX - Success", m))
 
         except Exception as e:
             had_error = True
             err_msg = str(e)
             self._log(f"RTLOT Execution Error: {err_msg}", "ERROR")
-            self._set_progress(0, len(rows_snapshot), active=False)
+            self._set_progress(0, total_rows, active=False)
             self._set_pill("ERROR", C_RED, C_RED_SOFT, pulse=False)
             self._set_ticker(f"Error: {err_msg}", is_error=True)
             self._enqueue_ui(
@@ -1852,7 +2182,7 @@ class RtmaxApp(tk.Tk):
             self.is_typing = False
             self._enqueue_ui(self._reset_launch_btn)
             if not completed and not had_error and not self.emergency_stop_requested:
-                self._set_progress(0, len(rows_snapshot), active=False)
+                self._set_progress(0, total_rows, active=False)
                 self._set_pill("READY", C_GREEN, C_GREEN_SOFT, pulse=False)
 
     def _reset_launch_btn(self):
