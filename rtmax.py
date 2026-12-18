@@ -565,9 +565,9 @@ class SegmentedTabs(tk.Frame):
 
 
 class ModernSellerDropdown(tk.Frame):
-    """Custom modern light dropdown with search, ▲/▼ scroll buttons, and scrollbar."""
+    """Custom modern light dropdown (single or multi-select) with search and ▲/▼ scroll."""
 
-    def __init__(self, parent, on_select):
+    def __init__(self, parent, on_select, multi=False):
         super().__init__(
             parent,
             bg=C_SUBTLE,
@@ -576,8 +576,11 @@ class ModernSellerDropdown(tk.Frame):
             cursor="hand2",
         )
         self._on_select = on_select
+        self._multi = multi
         self._items = []
+        self._counts = {}
         self._selected = ""
+        self._selected_set = set()
         self._popup = None
         self._last_close_time = 0.0
 
@@ -622,18 +625,50 @@ class ModernSellerDropdown(tk.Frame):
             w.bind("<Leave>", self._on_leave)
             w.bind("<Button-1>", self._toggle_popup)
 
-    def set_items(self, items, select_first=True):
+    def set_items(self, items, select_first=True, counts=None):
         self._items = list(items)
+        self._counts = dict(counts or {})
         if not self._items:
             self._selected = ""
-            self._value_lbl.config(text="No sellers found", fg=C_MUTED)
+            self._selected_set.clear()
+            self._value_lbl.config(text="No sellers found", fg=C_MUTED, font=("Segoe UI", 10))
             self._tag_lbl.config(text="", bg=C_SUBTLE)
             return
-        if select_first or self._selected not in self._items:
+        if self._multi:
+            self._selected_set = {m for m in self._selected_set if m in self._items}
+            self._update_multi_label()
+        elif select_first or self._selected not in self._items:
             self.set_selected(self._items[0], fire=False)
 
     def get(self):
         return self._selected
+
+    def get_selected_list(self):
+        return [m for m in self._items if m in self._selected_set]
+
+    def set_selected_list(self, values, fire=True):
+        self._selected_set = {v for v in values if v in self._items}
+        self._update_multi_label()
+        if fire and self._on_select:
+            self._on_select(self.get_selected_list())
+
+    def _update_multi_label(self):
+        chosen = self.get_selected_list()
+        if not chosen:
+            self._value_lbl.config(
+                text="Pick sellers...", fg=C_MUTED, font=("Segoe UI", 10)
+            )
+            self._tag_lbl.config(text="", bg=C_SUBTLE)
+        else:
+            preview = ", ".join(chosen[:3]) + ("..." if len(chosen) > 3 else "")
+            self._value_lbl.config(
+                text=preview, fg=C_INK, font=("Segoe UI", 10, "bold")
+            )
+            self._tag_lbl.config(
+                text=f"{len(chosen)}/{len(self._items)}",
+                fg=C_PRIMARY,
+                bg=C_PRIMARY_SOFT,
+            )
 
     def set_selected(self, value, fire=True):
         self._selected = value
@@ -710,6 +745,54 @@ class ModernSellerDropdown(tk.Frame):
         )
         search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 6), pady=5)
 
+        if self._multi:
+            bar = tk.Frame(shell, bg=C_CARD)
+            bar.pack(fill=tk.X, padx=8, pady=(0, 6))
+
+            def _select_all():
+                self._selected_set = set(self._items)
+                self._update_multi_label()
+                populate_rows(reset_scroll=False)
+                if self._on_select:
+                    self._on_select(self.get_selected_list())
+
+            def _clear_all():
+                self._selected_set.clear()
+                self._update_multi_label()
+                populate_rows(reset_scroll=False)
+                if self._on_select:
+                    self._on_select(self.get_selected_list())
+
+            for txt, fn, fg_c, bg_c in (
+                ("Select All", _select_all, C_PRIMARY, C_PRIMARY_SOFT),
+                ("Clear", _clear_all, C_MUTED, C_SUBTLE),
+            ):
+                b = tk.Label(
+                    bar,
+                    text=txt,
+                    font=("Segoe UI", 8, "bold"),
+                    fg=fg_c,
+                    bg=bg_c,
+                    padx=8,
+                    pady=3,
+                    cursor="hand2",
+                )
+                b.pack(side=tk.LEFT, padx=(0, 6))
+                b.bind("<Button-1>", lambda _e, f=fn: f())
+
+            done_b = tk.Label(
+                bar,
+                text="Done ✓",
+                font=("Segoe UI", 8, "bold"),
+                fg="#FFFFFF",
+                bg=C_PRIMARY,
+                padx=10,
+                pady=3,
+                cursor="hand2",
+            )
+            done_b.pack(side=tk.RIGHT)
+            done_b.bind("<Button-1>", lambda _e: self._close_popup())
+
         # List + Scroll Rail with explicit ▲ / ▼ buttons
         list_holder = tk.Frame(shell, bg=C_CARD)
         list_holder.pack(fill=tk.BOTH, expand=True, padx=(4, 6), pady=(0, 6))
@@ -769,7 +852,7 @@ class ModernSellerDropdown(tk.Frame):
         def _on_mousewheel(event):
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
-        def populate_rows(*_args):
+        def populate_rows(*_args, reset_scroll=True):
             for child in inner_list.winfo_children():
                 child.destroy()
             q = search_var.get().strip().lower()
@@ -786,16 +869,21 @@ class ModernSellerDropdown(tk.Frame):
                 return
 
             for item in filtered:
-                is_sel = item == self._selected
+                is_sel = (
+                    (item in self._selected_set)
+                    if self._multi
+                    else (item == self._selected)
+                )
                 row_bg = C_PRIMARY_SOFT if is_sel else C_CARD
                 row = tk.Frame(inner_list, bg=row_bg, cursor="hand2", padx=8, pady=6)
                 row.pack(fill=tk.X, padx=3, pady=1)
 
+                mark = ("☑" if is_sel else "☐") if self._multi else ("✓" if is_sel else " ")
                 dot = tk.Label(
                     row,
-                    text="✓" if is_sel else " ",
-                    font=("Segoe UI", 9, "bold"),
-                    fg=C_PRIMARY,
+                    text=mark,
+                    font=("Segoe UI", 10 if self._multi else 9, "bold"),
+                    fg=C_PRIMARY if is_sel else C_MUTED,
                     bg=row_bg,
                     width=2,
                     cursor="hand2",
@@ -814,7 +902,18 @@ class ModernSellerDropdown(tk.Frame):
                 name_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
                 extra = None
-                if item.upper() == "BL":
+                if self._multi and item in self._counts:
+                    extra = tk.Label(
+                        row,
+                        text=f"{self._counts[item]}r",
+                        font=("Consolas", 8),
+                        fg=C_MUTED,
+                        bg=row_bg,
+                        padx=4,
+                        cursor="hand2",
+                    )
+                    extra.pack(side=tk.RIGHT)
+                elif item.upper() == "BL":
                     extra = tk.Label(
                         row,
                         text="Offset",
@@ -829,19 +928,54 @@ class ModernSellerDropdown(tk.Frame):
 
                 widgets = [row, dot, name_lbl] + ([extra] if extra else [])
 
-                def _hover_in(_e, r=row, d=dot, n=name_lbl):
+                def _hover_in(_e, r=row, d=dot, n=name_lbl, ex=extra):
                     r.config(bg=C_HOVER_ROW)
                     d.config(bg=C_HOVER_ROW)
                     n.config(bg=C_HOVER_ROW)
+                    if ex is not None and not (not self._multi and ex.cget("text") == "Offset"):
+                        ex.config(bg=C_HOVER_ROW)
 
-                def _hover_out(_e, r=row, d=dot, n=name_lbl, bg_c=row_bg):
+                def _hover_out(_e, val=item, r=row, d=dot, n=name_lbl, ex=extra):
+                    sel_now = (
+                        (val in self._selected_set)
+                        if self._multi
+                        else (val == self._selected)
+                    )
+                    bg_c = C_PRIMARY_SOFT if sel_now else C_CARD
                     r.config(bg=bg_c)
                     d.config(bg=bg_c)
                     n.config(bg=bg_c)
+                    if ex is not None and not (not self._multi and ex.cget("text") == "Offset"):
+                        ex.config(bg=bg_c)
 
-                def _pick(_e, val=item):
-                    self._close_popup()
-                    self.set_selected(val, fire=True)
+                def _pick(_e, val=item, r=row, d=dot, n=name_lbl, ex=extra):
+                    if self._multi:
+                        if val in self._selected_set:
+                            self._selected_set.remove(val)
+                            now_sel = False
+                        else:
+                            self._selected_set.add(val)
+                            now_sel = True
+                        bg_c = C_PRIMARY_SOFT if now_sel else C_CARD
+                        r.config(bg=bg_c)
+                        d.config(
+                            text="☑" if now_sel else "☐",
+                            fg=C_PRIMARY if now_sel else C_MUTED,
+                            bg=bg_c,
+                        )
+                        n.config(
+                            font=("Segoe UI", 9, "bold" if now_sel else "normal"),
+                            fg=C_PRIMARY if now_sel else C_INK,
+                            bg=bg_c,
+                        )
+                        if ex is not None:
+                            ex.config(bg=bg_c)
+                        self._update_multi_label()
+                        if self._on_select:
+                            self._on_select(self.get_selected_list())
+                    else:
+                        self._close_popup()
+                        self.set_selected(val, fire=True)
 
                 for w_item in widgets:
                     w_item.bind("<Enter>", _hover_in)
@@ -849,12 +983,14 @@ class ModernSellerDropdown(tk.Frame):
                     w_item.bind("<Button-1>", _pick)
                     w_item.bind("<MouseWheel>", _on_mousewheel)
 
-            canvas.yview_moveto(0.0)
+            if reset_scroll:
+                canvas.yview_moveto(0.0)
 
         populate_rows()
-        search_var.trace_add("write", populate_rows)
+        search_var.trace_add("write", lambda *_a: populate_rows(reset_scroll=True))
 
-        target_h = min(250, max(110, len(self._items) * 32 + 58))
+        extra_h = 34 if self._multi else 0
+        target_h = min(280, max(120, len(self._items) * 32 + 58 + extra_h))
         popup.geometry(f"{w}x1+{x}+{y}")
 
         steps = 7
@@ -1190,25 +1326,44 @@ class RtmaxApp(tk.Tk):
             font=("Segoe UI", 7, "bold"),
             fg="#FFFFFF",
             bg=C_PRIMARY,
-            padx=8,
+            padx=7,
             pady=2,
             cursor="hand2",
         )
         self._mode_single_btn.pack(side=tk.LEFT)
         self._mode_single_btn.bind("<Button-1>", lambda _e: self._set_run_mode("single"))
 
-        self._mode_all_btn = tk.Label(
+        self._mode_custom_btn = tk.Label(
             mode_box,
-            text="All Codes",
+            text="Custom",
             font=("Segoe UI", 7, "bold"),
             fg=C_MUTED,
             bg=C_SUBTLE,
-            padx=8,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self._mode_custom_btn.pack(side=tk.LEFT)
+        self._mode_custom_btn.bind("<Button-1>", lambda _e: self._set_run_mode("custom"))
+
+        self._mode_all_btn = tk.Label(
+            mode_box,
+            text="All",
+            font=("Segoe UI", 7, "bold"),
+            fg=C_MUTED,
+            bg=C_SUBTLE,
+            padx=7,
             pady=2,
             cursor="hand2",
         )
         self._mode_all_btn.pack(side=tk.LEFT)
         self._mode_all_btn.bind("<Button-1>", lambda _e: self._set_run_mode("all"))
+
+        self._mode_buttons = {
+            "single": self._mode_single_btn,
+            "custom": self._mode_custom_btn,
+            "all": self._mode_all_btn,
+        }
 
         self.seller_count_pill = tk.Label(
             t2_head,
@@ -1231,6 +1386,12 @@ class RtmaxApp(tk.Tk):
         self.seller_dropdown.pack(fill=tk.X, pady=(0, 8))
         self.single_panel.pack(fill=tk.X)
 
+        self.custom_panel = tk.Frame(self.seller_body, bg=C_CARD)
+        self.custom_dropdown = ModernSellerDropdown(
+            self.custom_panel, on_select=self._on_custom_sellers_changed, multi=True
+        )
+        self.custom_dropdown.pack(fill=tk.X, pady=(0, 8))
+
         self.all_panel = tk.Frame(self.seller_body, bg=C_CARD)
         self.all_summary_box = tk.Label(
             self.all_panel,
@@ -1243,6 +1404,12 @@ class RtmaxApp(tk.Tk):
             anchor="w",
         )
         self.all_summary_box.pack(fill=tk.X, pady=(0, 8))
+
+        self._mode_panels = {
+            "single": self.single_panel,
+            "custom": self.custom_panel,
+            "all": self.all_panel,
+        }
 
         self.seller_info_lbl = tk.Label(
             t2,
@@ -1577,11 +1744,18 @@ class RtmaxApp(tk.Tk):
         if self.is_typing or self.is_armed or mode == self.run_mode:
             return
         self.run_mode = mode
+        for key, btn in self._mode_buttons.items():
+            if key == mode:
+                btn.config(fg="#FFFFFF", bg=C_PRIMARY)
+            else:
+                btn.config(fg=C_MUTED, bg=C_SUBTLE)
+        for key, panel in self._mode_panels.items():
+            if key == mode:
+                panel.pack(fill=tk.X)
+            else:
+                panel.pack_forget()
+
         if mode == "single":
-            self._mode_single_btn.config(fg="#FFFFFF", bg=C_PRIMARY)
-            self._mode_all_btn.config(fg=C_MUTED, bg=C_SUBTLE)
-            self.all_panel.pack_forget()
-            self.single_panel.pack(fill=tk.X)
             self._step_labels[0].config(text="Click Item box in RTLOT")
             self._step_labels[2].config(text="Auto-saves with F10")
             if self.current_workbook_path and self.seller_dropdown.get():
@@ -1590,23 +1764,79 @@ class RtmaxApp(tk.Tk):
                 self._refresh_queue_tree([])
                 self._set_progress(0, 0, active=False)
         else:
-            self._mode_all_btn.config(fg="#FFFFFF", bg=C_PRIMARY)
-            self._mode_single_btn.config(fg=C_MUTED, bg=C_SUBTLE)
-            self.single_panel.pack_forget()
-            self.all_panel.pack(fill=tk.X)
             self._step_labels[0].config(text="Click Date box in RTLOT")
-            self._step_labels[2].config(text="Changes & saves all codes")
+            self._step_labels[2].config(
+                text="Changes & saves selected" if mode == "custom" else "Changes & saves all codes"
+            )
             if self.current_workbook_path:
-                self._start_all_batches_scan()
+                if self.all_batches:
+                    self._apply_batch_mode_ui()
+                else:
+                    self._start_all_batches_scan()
             else:
-                self.all_summary_box.config(
-                    text="All Codes Mode • Choose an Excel file",
-                    fg=C_MUTED,
-                    bg=C_SUBTLE,
-                )
+                if mode in ("all", "custom"):
+                    self.all_summary_box.config(
+                        text="All Codes Mode • Choose an Excel file",
+                        fg=C_MUTED,
+                        bg=C_SUBTLE,
+                    )
                 self.seller_info_lbl.config(text="Select a workbook first", fg=C_MUTED)
                 self._refresh_queue_tree([])
                 self._set_progress(0, 0, active=False)
+
+    def _get_custom_batches(self):
+        selected = set(self.custom_dropdown.get_selected_list())
+        return [(code, rows) for code, rows in self.all_batches if code in selected]
+
+    def _on_custom_sellers_changed(self, _selected_list):
+        if self.run_mode == "custom":
+            self._apply_batch_mode_ui()
+
+    def _apply_batch_mode_ui(self):
+        if self.run_mode == "custom":
+            batches = self._get_custom_batches()
+            total_rows = sum(len(r) for _, r in batches)
+            self._set_progress(0, total_rows, active=False)
+            self._refresh_queue_tree(batches)
+            if not self.all_batches:
+                self.seller_info_lbl.config(text="No valid seller rows found", fg=C_AMBER)
+                self._set_ticker("No valid ticket rows found in workbook.")
+            elif not batches:
+                self.seller_info_lbl.config(
+                    text="Pick 1 or more sellers above", fg=C_AMBER
+                )
+                self._set_ticker("Custom Mode • Open the dropdown to select sellers.")
+            else:
+                self.seller_info_lbl.config(
+                    text=f"{len(batches)} selected • {total_rows} rows ready",
+                    fg=C_GREEN,
+                )
+                self._set_ticker(
+                    f"Custom Ready: {len(batches)} codes ({total_rows} rows) • Click Date in RTLOT & Start."
+                )
+        elif self.run_mode == "all":
+            batches = self.all_batches
+            total_rows = sum(len(r) for _, r in batches)
+            self._set_progress(0, total_rows, active=False)
+            self._refresh_queue_tree(batches)
+            if not batches:
+                self.all_summary_box.config(
+                    text="No valid rows in any code", fg=C_AMBER, bg=C_AMBER_SOFT
+                )
+                self.seller_info_lbl.config(text="0 codes with rows", fg=C_AMBER)
+                self._set_ticker("No valid ticket rows found in any seller sheet.")
+            else:
+                self.all_summary_box.config(
+                    text=f"{len(batches)} Codes • {total_rows} Total Rows",
+                    fg=C_PRIMARY,
+                    bg=C_PRIMARY_SOFT,
+                )
+                self.seller_info_lbl.config(
+                    text=f"Ready for auto-batch ({len(batches)} codes)", fg=C_GREEN
+                )
+                self._set_ticker(
+                    f"All Codes Ready: {len(batches)} codes ({total_rows} rows) • Click Date in RTLOT & Start."
+                )
 
     def _start_load_thread(self, excel_path):
         threading.Thread(
@@ -1650,6 +1880,7 @@ class RtmaxApp(tk.Tk):
                 text=f"{len(sellers)}", fg=C_PRIMARY, bg=C_PRIMARY_SOFT
             )
             self.seller_dropdown.set_items(sellers, select_first=True)
+            self.custom_dropdown.set_items(sellers, select_first=False)
             if not sellers:
                 self.current_rows_to_type = []
                 self.seller_info_lbl.config(text="No valid seller sheets.", fg=C_AMBER)
@@ -1657,7 +1888,7 @@ class RtmaxApp(tk.Tk):
                 self._set_progress(0, 0, active=False)
                 return
 
-            if self.run_mode == "all":
+            if self.run_mode in ("all", "custom"):
                 self._start_all_batches_scan()
             else:
                 self._on_seller_selected(self.seller_dropdown.get())
@@ -1680,7 +1911,6 @@ class RtmaxApp(tk.Tk):
 
     def _scan_all_batches_worker(self, excel_path, sellers):
         batches = []
-        skipped = []
         wb = None
         try:
             wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
@@ -1690,8 +1920,6 @@ class RtmaxApp(tk.Tk):
                 rows = extract_member_rows(wb[code])
                 if rows:
                     batches.append((code, rows))
-                else:
-                    skipped.append(code)
         except Exception as e:
             self._log(f"Error scanning all codes: {e}", "ERROR")
             self._set_ticker(f"Error scanning all codes: {e}", is_error=True)
@@ -1705,38 +1933,20 @@ class RtmaxApp(tk.Tk):
             gc.collect()
 
         total_rows = sum(len(r) for _, r in batches)
+        counts = {code: len(r) for code, r in batches}
+        valid_codes = [code for code, _ in batches]
 
         def _apply():
             if self.current_workbook_path != excel_path:
                 return
             self.all_batches = batches
-            if self.run_mode != "all":
-                return
-            self._set_progress(0, total_rows, active=False)
-            self._refresh_queue_tree(batches)
-            if not batches:
-                self.all_summary_box.config(
-                    text="No valid rows in any code", fg=C_AMBER, bg=C_AMBER_SOFT
-                )
-                self.seller_info_lbl.config(text="0 codes with rows", fg=C_AMBER)
-                self._set_ticker("No valid ticket rows found in any seller sheet.")
-            else:
-                self.all_summary_box.config(
-                    text=f"{len(batches)} Codes • {total_rows} Total Rows",
-                    fg=C_PRIMARY,
-                    bg=C_PRIMARY_SOFT,
-                )
-                skip_txt = f" ({len(skipped)} empty skipped)" if skipped else ""
-                self.seller_info_lbl.config(
-                    text=f"Ready for auto-batch{skip_txt}", fg=C_GREEN
-                )
-                self._set_ticker(
-                    f"All Codes Ready: {len(batches)} codes ({total_rows} rows) • Click Date in RTLOT & Start."
-                )
+            self.custom_dropdown.set_items(valid_codes, select_first=False, counts=counts)
+            if self.run_mode in ("all", "custom"):
+                self._apply_batch_mode_ui()
 
         self._enqueue_ui(_apply)
         self._log(
-            f"All Codes scan complete: {len(batches)} codes, {total_rows} total rows.",
+            f"Workbook scan complete: {len(batches)} codes, {total_rows} total rows.",
             "INFO",
         )
 
@@ -1824,6 +2034,18 @@ class RtmaxApp(tk.Tk):
             batches = [(code, list(rows)) for code, rows in self.all_batches]
             total_rows = sum(len(r) for _, r in batches)
             desc = f"ALL CODES ({len(batches)} codes, {total_rows} rows)"
+            arm_hint = "Focus Date box in RTLOT & press CTRL + SHIFT."
+        elif self.run_mode == "custom":
+            selected_batches = self._get_custom_batches()
+            if not selected_batches:
+                messagebox.showwarning(
+                    "RTMAX",
+                    "Pick one or more sellers with valid ticket rows in Custom mode first!",
+                )
+                return
+            batches = [(code, list(rows)) for code, rows in selected_batches]
+            total_rows = sum(len(r) for _, r in batches)
+            desc = f"CUSTOM ({len(batches)} codes, {total_rows} rows)"
             arm_hint = "Focus Date box in RTLOT & press CTRL + SHIFT."
         else:
             if not self.current_rows_to_type:
@@ -2016,7 +2238,7 @@ class RtmaxApp(tk.Tk):
                     "SUCCESS",
                 )
 
-                if mode == "all":
+                if mode in ("all", "custom"):
                     if batch_idx == 1 and get_focused() == "ITEM":
                         self._log(
                             f"Item already focused for first code '{code}'.", "INFO"
